@@ -222,7 +222,14 @@ class Eagle25VLProcessor(ProcessorMixin):
                         videos=None,
                         **output_kwargs["images_kwargs"],
                     )
-                    num_all_tiles = image_inputs["pixel_values"].shape[0]
+                    pixel_values = image_inputs["pixel_values"]
+                    if isinstance(pixel_values, list):
+                        num_all_tiles = sum(
+                            pv.shape[0] if hasattr(pv, "shape") else len(pv)
+                            for pv in pixel_values
+                        )
+                    else:
+                        num_all_tiles = pixel_values.shape[0]
                     special_placeholder = f"<image {idx_in_list + 1}>{self.image_start_token}{self.image_token * num_all_tiles * self.tokens_per_tile}{self.image_end_token}"
                     unified_frame_list.append(image_inputs)
                     num_of_images_in_this_sample += 1
@@ -288,8 +295,40 @@ class Eagle25VLProcessor(ProcessorMixin):
 
         text = replace_in_text(text)
         if len(unified_frame_list) > 0:
-            pixel_values = torch.cat([frame["pixel_values"] for frame in unified_frame_list])
-            image_sizes = torch.cat([frame["image_sizes"] for frame in unified_frame_list])
+            def _flatten_to_tensors(x):
+                if torch.is_tensor(x):
+                    return [x]
+                if isinstance(x, (list, tuple)):
+                    out = []
+                    for y in x:
+                        out.extend(_flatten_to_tensors(y))
+                    return out
+                return [torch.as_tensor(x)]
+
+            normalized_pixel_values = []
+            for t in _flatten_to_tensors([frame["pixel_values"] for frame in unified_frame_list]):
+                if not torch.is_tensor(t):
+                    t = torch.as_tensor(t)
+                if t.ndim == 3:
+                    t = t.unsqueeze(0)   # (C,H,W) -> (1,C,H,W)
+                elif t.ndim != 4:
+                    raise ValueError(f"Unexpected pixel_values ndim: {t.ndim}, shape={tuple(t.shape)}")
+                normalized_pixel_values.append(t)
+
+            pixel_values = torch.cat(normalized_pixel_values, dim=0)
+
+            normalized_image_sizes = []
+            for frame in unified_frame_list:
+                s = frame["image_sizes"]
+                if torch.is_tensor(s):
+                    t = s
+                else:
+                    t = torch.as_tensor(s)
+                if t.ndim == 0:
+                    t = t.unsqueeze(0)
+                normalized_image_sizes.append(t)
+
+            image_sizes = torch.stack(normalized_image_sizes)
         else:
             pixel_values = None
             image_sizes = None

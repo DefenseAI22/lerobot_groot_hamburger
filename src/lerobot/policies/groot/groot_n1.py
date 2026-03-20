@@ -221,6 +221,17 @@ class GR00TN15(PreTrainedModel):
         self.action_dim = config.action_dim
         self.compute_dtype = config.compute_dtype
 
+    @property
+    def all_tied_weights_keys(self):
+        tied = getattr(self, "_tied_weights_keys", None)
+        if tied is None:
+            return {}
+        if isinstance(tied, dict):
+            return tied
+        if isinstance(tied, (list, tuple, set)):
+            return {k: True for k in tied}
+        return {}
+    
     def validate_inputs(self, inputs):
         # NOTE -- this should be handled internally by the model
         # however, doing that will likely be breaking changes -- so we'll need to do it after the deadline
